@@ -20,6 +20,7 @@ from app.services.digital_archive import DigitalArchiveService
 from app.services.cooperation import CooperationService
 from app.services.rights import RightsService
 from app.services.annual_report import AnnualReportService
+from app.services.delivery import DeliveryListService, delivery_service
 
 SERVICES: dict[str, BaseModuleService] = {
     "heritage_item": HeritageItemService(),
@@ -43,5 +44,18 @@ SERVICES: dict[str, BaseModuleService] = {
 }
 
 
+# 合作交割清单是跨合作协议与知识产权的聚合清单，使用专用路由与聚合服务；
+# 同时把常见模块 key 别名解析到同一服务，使通用资源路由 /api/{module} 也能受理。
+DELIVERY_KEY_ALIASES = {
+    "delivery_list", "delivery-list", "delivery_lists", "delivery-lists",
+    "delivery", "deliveries", "handover_list", "handover", "handover_lists",
+    "cooperation_delivery", "cooperation-delivery", "交割清单", "合作交割清单",
+}
+
+
 def service_for(module: str) -> BaseModuleService | None:
-    return SERVICES.get(module)
+    if module in SERVICES:
+        return SERVICES[module]
+    if module in DELIVERY_KEY_ALIASES:
+        return delivery_service
+    return None

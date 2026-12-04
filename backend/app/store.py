@@ -30,18 +30,39 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
+    @staticmethod
+    def _upsert_records(db, module, records):
+        db.execute(
+            "INSERT INTO modules (name, records) VALUES (?,?) "
+            "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+            (module, json.dumps(records, ensure_ascii=False)),
+        )
+
     @contextmanager
     def edit(self, module):
+        """单模块写事务：事务内 ``store.rows(module)`` 返回同一份可变快照。"""
+        with self.edit_modules(module) as records_by_module:
+            yield records_by_module[module]
+
+    @contextmanager
+    def edit_modules(self, *modules):
+        """跨模块写事务：所有模块的快照在同一连接/事务内读取并一次性提交。
+
+        合作交割清单需要在一个事务里同时更新交割清单聚合与知识产权登记，
+        因此提供多模块快照；任一环节抛错时整体回滚，保证“分件失败从原清单恢复”。
+        """
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records_by_module = {module: self.read(db, module) for module in modules}
+            token = self.active.set({"db": db, "records": records_by_module})
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records_by_module
+            except Exception:
+                db.rollback()
+                raise
+            else:
+                for module, records in records_by_module.items():
+                    self._upsert_records(db, module, records)
             finally:
                 self.active.reset(token)
 
@@ -57,9 +78,11 @@ class Store:
 
     def rows(self, module):
         active = self.active.get()
-        if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+        if active is not None:
+            records = active.get("records", {})
+            if module in records:
+                return records[module]
+            return self.read(active["db"], module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

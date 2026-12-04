@@ -75,3 +75,33 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 合作交割清单（合作到期逐件交割）
+
+合作协议逐份签订；到期时法务通过「合作交割清单」一次提交，把同一份协议下的成果逐件核验、逐条处置。
+前端入口为左侧导航「合作交割清单」（路由 `/delivery`，视图 `frontend/src/views/DeliveryView.vue`），
+领域逻辑在 `backend/app/services/delivery.py`，接口在 `backend/app/routers/delivery.py`
+（主路径 `/api/delivery-lists`，并兼容 `/api/delivery/*`、`/api/handover-lists`、
+`/api/cooperation/delivery-lists` 与通用资源键 `/api/delivery_list`）。
+
+核心规则（均有 `backend/tests/test_delivery.py` 覆盖）：
+
+- 清单分件按范围归一为 `样品归还 / 成果交割 / 照片展示 / 实物商品使用`；
+  处置结论包括 `已交割`、`照片展示保留`、`保护期延期`、`争议待处理`、
+  `未归还不予交割`、`不在协议范围`。延期与争议分件逐条给出原因并保留原协议引用。
+- 只有**协议已签订且覆盖该范围、分件确已归还**才签发释放凭据
+  （凭据号形如 `JG<日期>-L<清单id>-<分件序号>`）；凭据与 `(协议, 件号, 范围)` 一一绑定，
+  重复提交同一清单（按清单编号或内容指纹幂等）不重复释放，跨清单重复范围沿用原凭据，
+  已释放凭据不得换给别件或别范围。
+- 提交前做整单核验：结构/引用类硬失败时整批不落库（多模块事务回滚，从原清单状态恢复）；
+  争议、保护期、未归还、不覆盖属于逐条登记的非释放结论，不影响清单受理。
+- 件乙的**照片展示**只保留原协议已批准的展示期（原合作方合法保留的下一场照片展出期限），
+  不发凭据、不办理实物许可，不得扩展成两份独占实物许可；件乙的**实物商品使用**凭
+  下一期权利人的独立许可完成交割并签发凭据。两条线在清单、台账和 `/api/delivery-lists/{id}/trace`
+  中分别回查（`photo_retention` 与 `product_reregistration`）。
+- 实物商品使用可 `mode=issue` 立即向下一期权利人办理发放，或 `mode=review` 先留待分项复核；
+  登记 `/api/delivery-lists/{id}/exhibition-end`（原项目展示结束）后才能 `展后发放`。
+- 知识产权登记（`POST /api/rights` 的 `values` 中带 `交割凭据`/`release_no` 与 `消费范围`，
+  或对已建登记调用 `POST /api/rights/{id}/consume-delivery`）在同一事务内消费清单**实际释放**的
+  凭据范围：范围/权利人不一致、凭据已消费、凭据不存在（照片/争议/保护期范围）一律拒绝，
+  未释放范围不能重发。
